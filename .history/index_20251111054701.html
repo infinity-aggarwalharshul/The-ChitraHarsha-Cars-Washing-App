@@ -1,0 +1,2366 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>The ChitraHarsha Eco-Vahana</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Inter Font -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+      // Import Firebase modules
+      import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+      import {
+        getAuth,
+        signInAnonymously,
+        signInWithCustomToken,
+        onAuthStateChanged,
+        createUserWithEmailAndPassword,
+        signInWithEmailAndPassword,
+      } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+      import {
+        getFirestore,
+        doc,
+        setDoc,
+        getDoc,
+        collection,
+        addDoc,
+        onSnapshot,
+        setLogLevel,
+      } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+      // --- Firebase Configuration ---
+      // These global variables are expected to be injected by the environment.
+      const firebaseConfig =
+        typeof __firebase_config !== "undefined"
+          ? JSON.parse(__firebase_config)
+          : {
+              apiKey: "YOUR_FALLBACK_API_KEY",
+              authDomain: "YOUR_FALLBACK_AUTH_DOMAIN",
+              projectId: "YOUR_FALLBACK_PROJECT_ID",
+            };
+      const appId =
+        typeof __app_id !== "undefined" ? __app_id : "default-eco-vahana-app";
+
+      let app, auth, db, userId;
+
+      // Set Firestore log level for debugging
+      setLogLevel("debug");
+
+      // --- Global App State ---
+      const state = {
+        isAuthReady: false,
+        user: null,
+        chatHistory: [],
+        isChatLoading: false,
+        isIdeaLoading: false,
+      };
+
+      // --- Main App Initialization ---
+      async function initializeMainApp() {
+        try {
+          app = initializeApp(firebaseConfig);
+          auth = getAuth(app);
+          db = getFirestore(app);
+          console.log("Firebase services initialized.");
+
+          // Listen for authentication state changes
+          onAuthStateChanged(auth, async (user) => {
+            if (user) {
+              console.log("User is authenticated:", user.uid);
+              userId = user.uid;
+              state.user = user;
+              state.isAuthReady = true;
+              updateLoginUI(true, user.email || "Corporate User");
+              await fetchUserProfile(user.uid);
+            } else {
+              console.log("User is not authenticated. Signing in anonymously.");
+              userId = crypto.randomUUID(); // Fallback user ID
+              state.user = null;
+              state.isAuthReady = true; // Still ready, but as a guest
+              updateLoginUI(false);
+              // Try to sign in with token or anonymously
+              await attemptSignIn();
+            }
+          });
+        } catch (error) {
+          console.error("Error initializing Firebase:", error);
+          displayMessage(
+            "Error: Could not connect to services. Please refresh.",
+            "error"
+          );
+        }
+      }
+
+      async function attemptSignIn() {
+        try {
+          if (
+            typeof __initial_auth_token !== "undefined" &&
+            __initial_auth_token
+          ) {
+            console.log("Signing in with custom token...");
+            await signInWithCustomToken(auth, __initial_auth_token);
+          } else {
+            console.log("Signing in anonymously...");
+            await signInAnonymously(auth);
+          }
+        } catch (error) {
+          console.error("Error during sign-in:", error);
+        }
+      }
+
+      async function fetchUserProfile(uid) {
+        const userDocRef = doc(
+          db,
+          `artifacts/${appId}/users/${uid}/profile`,
+          "data"
+        );
+        try {
+          const docSnap = await getDoc(userDocRef);
+          if (docSnap.exists()) {
+            console.log("User profile data:", docSnap.data());
+            // You can use this data to populate user-specific elements
+          } else {
+            console.log("No user profile found in Firestore.");
+          }
+        } catch (error) {
+          console.error("Error fetching user profile:", error);
+        }
+      }
+
+      // --- UI Update Functions ---
+
+      function updateLoginUI(isLoggedIn, email = "") {
+        const loginButton = document.getElementById("login-button");
+        const mobileLoginButton = document.getElementById(
+          "mobile-login-button"
+        );
+        const dashboardButton = document.getElementById("dashboard-button");
+        const mobileDashboardButton = document.getElementById(
+          "mobile-dashboard-button"
+        );
+
+        if (isLoggedIn) {
+          loginButton.classList.add("hidden");
+          mobileLoginButton.classList.add("hidden");
+          dashboardButton.classList.remove("hidden");
+          mobileDashboardButton.classList.remove("hidden");
+          dashboardButton.textContent = email;
+        } else {
+          loginButton.classList.remove("hidden");
+          mobileLoginButton.classList.remove("hidden");
+          dashboardButton.classList.add("hidden");
+          mobileDashboardButton.classList.add("hidden");
+        }
+      }
+
+      function toggleModal(modalId, show) {
+        const modal = document.getElementById(modalId);
+        if (show) {
+          modal.classList.remove("hidden");
+          modal.classList.add("flex");
+        } else {
+          modal.classList.add("hidden");
+          modal.classList.remove("flex");
+        }
+      }
+
+      function displayMessage(message, type = "info") {
+        const messageBox = document.getElementById("message-box");
+        const messageText = document.getElementById("message-text");
+
+        messageBox.classList.remove(
+          "hidden",
+          "bg-green-600",
+          "bg-red-600",
+          "bg-blue-600"
+        );
+
+        if (type === "success") {
+          messageBox.classList.add("bg-green-600");
+        } else if (type === "error") {
+          messageBox.classList.add("bg-red-600");
+        } else {
+          messageBox.classList.add("bg-blue-600");
+        }
+
+        messageText.textContent = message;
+        messageBox.classList.remove("hidden");
+        messageBox.classList.add("flex");
+
+        setTimeout(() => {
+          messageBox.classList.add("hidden");
+          messageBox.classList.remove("flex");
+        }, 5000);
+      }
+
+      // --- Event Handlers ---
+
+      function setupEventListeners() {
+        // Mobile Menu
+        document.getElementById("menu-button").addEventListener("click", () => {
+          document.getElementById("mobile-menu").classList.toggle("hidden");
+        });
+
+        // Modal Toggles
+        document
+          .getElementById("login-button")
+          .addEventListener("click", () => toggleModal("login-modal", true));
+        document
+          .getElementById("mobile-login-button")
+          .addEventListener("click", () => toggleModal("login-modal", true));
+        document
+          .getElementById("close-login-modal")
+          .addEventListener("click", () => toggleModal("login-modal", false));
+
+        document
+          .getElementById("book-now-button")
+          .addEventListener("click", () => toggleModal("payment-modal", true));
+        document
+          .getElementById("close-payment-modal")
+          .addEventListener("click", () => toggleModal("payment-modal", false));
+
+        document
+          .getElementById("ai-chat-button")
+          .addEventListener("click", () => toggleModal("chat-modal", true));
+        document
+          .getElementById("close-chat-modal")
+          .addEventListener("click", () => toggleModal("chat-modal", false));
+
+        document
+          .getElementById("currency-button")
+          .addEventListener("click", () => {
+            toggleModal("currency-modal", true);
+            fetchCurrencyData();
+          });
+        document
+          .getElementById("close-currency-modal")
+          .addEventListener("click", () =>
+            toggleModal("currency-modal", false)
+          );
+
+        // Idea-Veda Modal
+        document
+          .getElementById("idea-engine-button")
+          .addEventListener("click", () => toggleModal("idea-modal", true));
+        document
+          .getElementById("close-idea-modal")
+          .addEventListener("click", () => toggleModal("idea-modal", false));
+
+        // Blog Modal
+        document
+          .getElementById("blog-read-more")
+          .addEventListener("click", () => toggleModal("blog-modal", true));
+        document
+          .getElementById("close-blog-modal")
+          .addEventListener("click", () => toggleModal("blog-modal", false));
+
+        // Footer Content Modals
+        document
+          .getElementById("about-link")
+          .addEventListener("click", () => toggleModal("about-modal", true));
+        document
+          .getElementById("close-about-modal")
+          .addEventListener("click", () => toggleModal("about-modal", false));
+
+        document
+          .getElementById("faq-link")
+          .addEventListener("click", () => toggleModal("faq-modal", true));
+        document
+          .getElementById("close-faq-modal")
+          .addEventListener("click", () => toggleModal("faq-modal", false));
+
+        document
+          .getElementById("privacy-link")
+          .addEventListener("click", () => toggleModal("privacy-modal", true));
+        document
+          .getElementById("close-privacy-modal")
+          .addEventListener("click", () => toggleModal("privacy-modal", false));
+
+        document
+          .getElementById("terms-link")
+          .addEventListener("click", () => toggleModal("terms-modal", true));
+        document
+          .getElementById("close-terms-modal")
+          .addEventListener("click", () => toggleModal("terms-modal", false));
+
+        // Login/Registration Tabs
+        const regTypeSelect = document.getElementById("registrationType");
+        regTypeSelect.addEventListener("change", (e) => {
+          const value = e.target.value;
+          const corporateFields = document.getElementById("corporate-fields");
+          const customerFields = document.getElementById("customer-fields");
+          const formTitle = document.getElementById("login-form-title");
+
+          if (value === "corporate") {
+            corporateFields.classList.remove("hidden");
+            customerFields.classList.add("hidden");
+            formTitle.textContent = "Corporate/Applicant Registration";
+          } else {
+            corporateFields.classList.add("hidden");
+            customerFields.classList.remove("hidden");
+            formTitle.textContent = "Customer Registration";
+          }
+        });
+
+        // Form Submissions
+        document
+          .getElementById("registration-form")
+          .addEventListener("submit", handleRegistration);
+        document
+          .getElementById("chat-form")
+          .addEventListener("submit", handleChatSubmit);
+        document
+          .getElementById("idea-form")
+          .addEventListener("submit", handleIdeaAnalysis);
+
+        // Close Message Box
+        document
+          .getElementById("close-message-box")
+          .addEventListener("click", () => {
+            document.getElementById("message-box").classList.add("hidden");
+          });
+      }
+
+      // --- Form Handling & Firebase Logic ---
+
+      async function handleRegistration(e) {
+        e.preventDefault();
+        if (!state.isAuthReady || !db) {
+          displayMessage("Services are not ready. Please wait.", "error");
+          return;
+        }
+
+        const regType = document.getElementById("registrationType").value;
+        const email = document.getElementById(
+          regType === "corporate" ? "corporateEmail" : "customerEmail"
+        ).value;
+        const password = document.getElementById(
+          regType === "corporate" ? "corporatePassword" : "customerPassword"
+        ).value;
+
+        // Basic validation
+        if (!email || !password) {
+          displayMessage("Email and Password are required.", "error");
+          return;
+        }
+
+        try {
+          // 1. Create user in Firebase Auth
+          const userCredential = await createUserWithEmailAndPassword(
+            auth,
+            email,
+            password
+          );
+          const user = userCredential.user;
+          console.log("User created in Auth:", user.uid);
+
+          // 2. Prepare data for Firestore
+          let userProfileData = {
+            email: user.email,
+            registrationType: regType,
+            createdAt: new Date().toISOString(),
+          };
+
+          if (regType === "corporate") {
+            userProfileData = {
+              ...userProfileData,
+              department: document.getElementById("department").value,
+              address: document.getElementById("address").value,
+              city: document.getElementById("city").value,
+              state: document.getElementById("state").value,
+              pincode: document.getElementById("pincode").value,
+              mobile: document.getElementById("mobile").value,
+              idProofType: document.getElementById("idProofType").value,
+              idProofNumber: document.getElementById("idProofNumber").value,
+              bankAccount: document.getElementById("bankAccount").value,
+              bankName: document.getElementById("bankName").value,
+              ifscCode: document.getElementById("ifscCode").value,
+            };
+          } else {
+            userProfileData.name =
+              document.getElementById("customerName").value;
+          }
+
+          // 3. Save profile data to Firestore
+          const userDocRef = doc(
+            db,
+            `artifacts/${appId}/users/${user.uid}/profile`,
+            "data"
+          );
+          await setDoc(userDocRef, userProfileData);
+
+          console.log("User profile saved to Firestore.");
+          displayMessage(
+            "Registration successful! You are now logged in.",
+            "success"
+          );
+          toggleModal("login-modal", false);
+        } catch (error) {
+          console.error("Registration Error:", error);
+          displayMessage(`Registration Error: ${error.message}`, "error");
+        }
+      }
+
+      // --- AI Chat (Gemini) ---
+
+      async function handleChatSubmit(e) {
+        e.preventDefault();
+        const input = document.getElementById("chat-input");
+        const userQuery = input.value.trim();
+        if (!userQuery || state.isChatLoading) return;
+
+        state.isChatLoading = true;
+        input.value = "";
+        updateChatUI("user", userQuery);
+
+        const systemPrompt =
+          "You are 'Vahana-Mitra', an AI assistant for The ChitraHarsha Eco-Vahana, a hi-tech, eco-friendly car wash. Your name means 'Vehicle Friend'. You are built by ChitraHarshaVPK Ventures and are 'Made in India'. Be friendly, helpful, and concise. Answer user questions about services (Basic Wash, Eco-Premium Wash), our green technology (water recycling, AI-powered diagnostics), and booking appointments. Do not go off-topic.";
+
+        // Add user query to chat history
+        state.chatHistory.push({ role: "user", parts: [{ text: userQuery }] });
+
+        const apiKey = ""; // API key is handled by the environment
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+        const payload = {
+          contents: state.chatHistory,
+          systemInstruction: {
+            parts: [{ text: systemPrompt }],
+          },
+          generationConfig: {
+            temperature: 0.7,
+            maxOutputTokens: 250,
+          },
+        };
+
+        try {
+          const response = await fetchWithRetry(apiUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+
+          if (!response.ok) {
+            throw new Error(`API Error: ${response.statusText}`);
+          }
+
+          const result = await response.json();
+          const candidate = result.candidates?.[0];
+
+          if (candidate && candidate.content?.parts?.[0]?.text) {
+            const aiResponse = candidate.content.parts[0].text;
+            state.chatHistory.push({
+              role: "model",
+              parts: [{ text: aiResponse }],
+            });
+            updateChatUI("model", aiResponse);
+          } else {
+            throw new Error("Invalid response structure from API.");
+          }
+        } catch (error) {
+          console.error("Gemini API Error:", error);
+          updateChatUI(
+            "model",
+            "Sorry, I'm having trouble connecting right now. Please try again later."
+          );
+        } finally {
+          state.isChatLoading = false;
+        }
+      }
+
+      function updateChatUI(role, text) {
+        const chatBody = document.getElementById("chat-body");
+        const messageEl = document.createElement("div");
+        messageEl.classList.add("mb-4", "p-3", "rounded-lg", "max-w-[80%]");
+
+        if (role === "user") {
+          messageEl.classList.add(
+            "bg-blue-600",
+            "text-white",
+            "self-end",
+            "rounded-br-none"
+          );
+        } else {
+          messageEl.classList.add(
+            "bg-gray-700",
+            "text-gray-200",
+            "self-start",
+            "rounded-bl-none"
+          );
+        }
+
+        messageEl.textContent = text;
+        chatBody.appendChild(messageEl);
+        chatBody.scrollTop = chatBody.scrollHeight; // Auto-scroll to bottom
+      }
+
+      // --- Idea-Veda Novelty Engine (Gemini) ---
+      async function handleIdeaAnalysis(e) {
+        e.preventDefault();
+        const ideaInput = document.getElementById("idea-input");
+        const ideaResults = document.getElementById("idea-results");
+        const userIdea = ideaInput.value.trim();
+
+        if (!userIdea || state.isIdeaLoading) return;
+
+        // This feature is for "paid users" - in a real app, we'd check auth state.
+        if (!state.user) {
+          displayMessage(
+            "This is a premium feature. Please log in to access the Idea-Veda Engine.",
+            "error"
+          );
+          toggleModal("idea-modal", false);
+          toggleModal("login-modal", true);
+          return;
+        }
+
+        state.isIdeaLoading = true;
+        ideaResults.innerHTML = `<div class="text-center text-blue-300">
+                <i class="ph-bold ph-brain text-4xl animate-pulse"></i>
+                <p class="mt-2">Analyzing... Scanning 10 Trillion SQL Database for novelty...</p>
+            </div>`;
+
+        const systemPrompt =
+          "You are 'Idea-Veda', a world-class novelty analysis engine from ChitraHarshaVPK Ventures. You have access to a '10 Trillion SQL Database' of all global ideas, patents, research papers, and startup concepts (emulating Google Scholar & patent databases). A paid user will provide an idea. Your task is to perform a detailed analysis of its novelty and global transformative potential. Your response MUST be structured in clean HTML. Do NOT use markdown. Provide the following sections: 1. A `<h3 class='text-xl font-bold text-white mb-2'>Novelty Summary</h3>` (a 1-paragraph summary). 2. A `<h3 class='text-xl font-bold text-white mt-4 mb-2'>Potential Overlaps</h3>` (a `<ul>` list of 3-5 'Potential Overlaps' with existing concepts, citing the concept and the field). 3. A `<h3 class='text-xl font-bold text-white mt-4 mb-2'>Global Impact Score</h3>` (a `<div>` with a score, e.g., `<p><strong class='text-blue-300 text-lg'>85/100</strong> - High Transformative Potential</p>`). Be concise, professional, and analytical. Your analysis must be innovative and insightful, helping the user understand if their idea is truly patentable or can transform lives.";
+
+        const apiKey = ""; // API key is handled by the environment
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+        const payload = {
+          contents: [{ parts: [{ text: userIdea }] }],
+          systemInstruction: {
+            parts: [{ text: systemPrompt }],
+          },
+          generationConfig: {
+            temperature: 0.5,
+            maxOutputTokens: 800,
+          },
+        };
+
+        try {
+          const response = await fetchWithRetry(apiUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+
+          if (!response.ok) {
+            throw new Error(`API Error: ${response.statusText}`);
+          }
+
+          const result = await response.json();
+          const candidate = result.candidates?.[0];
+
+          if (candidate && candidate.content?.parts?.[0]?.text) {
+            const aiResponseHtml = candidate.content.parts[0].text;
+            ideaResults.innerHTML = aiResponseHtml;
+          } else {
+            throw new Error("Invalid response structure from API.");
+          }
+        } catch (error) {
+          console.error("Idea-Veda API Error:", error);
+          ideaResults.innerHTML = `<p class="text-red-400">Error: Could not complete analysis. The engine is currently re-calibrating. Please try again later.</p>`;
+        } finally {
+          state.isIdeaLoading = false;
+        }
+      }
+
+      // --- Currency Converter ---
+
+      async function fetchCurrencyData() {
+        const display = document.getElementById("currency-display");
+        display.innerHTML = `<div class="text-white">Loading live rates...</div>`;
+
+        // Using a free API for demonstration.
+        const apiUrl =
+          "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,usd&vs_currencies=inr,usd,eur,aed";
+
+        try {
+          const response = await fetch(apiUrl);
+          if (!response.ok) throw new Error("Failed to fetch rates");
+
+          const data = await response.json();
+
+          let html = `
+                    <div class="grid grid-cols-2 gap-4 text-sm">
+                        <div class="col-span-2 text-lg font-bold text-blue-300">Crypto Rates (vs INR)</div>
+                        <div>Bitcoin (BTC):</div><div class="font-medium text-right">₹ ${data.bitcoin.inr.toLocaleString(
+                          "en-IN"
+                        )}</div>
+                        <div>Ethereum (ETH):</div><div class="font-medium text-right">₹ ${data.ethereum.inr.toLocaleString(
+                          "en-IN"
+                        )}</div>
+                       
+                        <div class="col-span-2 text-lg font-bold text-blue-300 mt-4">Fiat Rates (vs INR)</div>
+                        <div>US Dollar (USD):</div><div class="font-medium text-right">₹ ${data.usd.inr.toLocaleString(
+                          "en-IN"
+                        )}</div>
+                       
+                        <div class="col-span-2 text-xs text-gray-400 mt-2">Rates are live-tracked.</div>
+                    </div>
+                `;
+          display.innerHTML = html;
+        } catch (error) {
+          console.error("Currency API Error:", error);
+          display.innerHTML = `<div class="text-red-400">Could not load currency data.</div>`;
+        }
+      }
+
+      // --- Utility: Fetch with Exponential Backoff ---
+      async function fetchWithRetry(url, options, retries = 3, delay = 1000) {
+        for (let i = 0; i < retries; i++) {
+          try {
+            const response = await fetch(url, options);
+            if (response.status === 429 || response.status >= 500) {
+              // Throttled or server error, wait and retry
+              throw new Error(`Retryable error: ${response.status}`);
+            }
+            return response; // Success
+          } catch (error) {
+            console.warn(
+              `Fetch attempt ${i + 1} failed. Retrying in ${delay}ms...`,
+              error.message
+            );
+            if (i === retries - 1) throw error; // Last retry failed, re-throw
+            await new Promise((resolve) => setTimeout(resolve, delay));
+            delay *= 2; // Exponential backoff
+          }
+        }
+      }
+
+      // --- DOMContentLoaded ---
+      document.addEventListener("DOMContentLoaded", () => {
+        initializeMainApp();
+        setupEventListeners();
+      });
+    </script>
+
+    <!-- Custom Styles -->
+    <style>
+      body {
+        font-family: "Inter", sans-serif;
+        background-color: #0a0a1a; /* Dark blue-purple */
+      }
+
+      .glowing-effect {
+        box-shadow: 0 0 15px rgba(59, 130, 246, 0.4),
+          0 0 25px rgba(59, 130, 246, 0.3);
+      }
+
+      .glowing-text {
+        text-shadow: 0 0 8px rgba(59, 130, 246, 0.7);
+      }
+
+      .modal-backdrop {
+        background-color: rgba(0, 0, 0, 0.7);
+        backdrop-filter: blur(5px);
+      }
+
+      /* Custom Scrollbar for Chat & Modals */
+      #chat-body::-webkit-scrollbar,
+      .modal-content-wrapper::-webkit-scrollbar {
+        width: 8px;
+      }
+      #chat-body::-webkit-scrollbar-track,
+      .modal-content-wrapper::-webkit-scrollbar-track {
+        background: #2d3748; /* gray-800 */
+      }
+      #chat-body::-webkit-scrollbar-thumb,
+      .modal-content-wrapper::-webkit-scrollbar-thumb {
+        background: #4a5568; /* gray-600 */
+        border-radius: 4px;
+      }
+      #chat-body::-webkit-scrollbar-thumb:hover,
+      .modal-content-wrapper::-webkit-scrollbar-thumb:hover {
+        background: #718096; /* gray-500 */
+      }
+
+      /* Modal Content Styling (Updated for spacing) */
+      .modal-content h2 {
+        @apply text-2xl font-bold text-white mb-4;
+      }
+      .modal-content h3,
+      .blog-content h3 {
+        @apply text-xl font-semibold text-blue-300 mt-6 mb-2;
+      }
+      .modal-content p,
+      .blog-content p {
+        /* This is the updated rule for more attractive spacing */
+        @apply text-gray-300 mb-6 leading-relaxed;
+      }
+      .modal-content ul,
+      .blog-content ul {
+        @apply list-disc list-inside text-gray-300 mb-6 ml-4 space-y-2;
+      }
+      .blog-content strong {
+        @apply text-blue-300;
+      }
+    </style>
+  </head>
+  <body class="text-gray-200">
+    <!-- Header -->
+    <nav
+      class="bg-gray-900/80 backdrop-blur-md sticky top-0 z-40 border-b border-gray-700/50"
+    >
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="flex items-center justify-between h-16">
+          <!-- Logo/Brand -->
+          <div class="flex-shrink-0">
+            <span class="text-2xl font-bold text-white glowing-text">
+              The ChitraHarsha <span class="text-blue-400">Eco-Vahana</span>
+            </span>
+          </div>
+
+          <!-- Desktop Nav -->
+          <div class="hidden md:block">
+            <div class="ml-10 flex items-center space-x-4">
+              <a
+                href="#home"
+                class="text-gray-300 hover:bg-gray-700 hover:text-white px-3 py-2 rounded-md text-sm font-medium"
+                >Home</a
+              >
+              <a
+                href="#services"
+                class="text-gray-300 hover:bg-gray-700 hover:text-white px-3 py-2 rounded-md text-sm font-medium"
+                >Services</a
+              >
+              <a
+                href="#idea-engine"
+                class...="text-gray-300 hover:bg-gray-700 hover:text-white px-3 py-2 rounded-md text-sm font-medium"
+                >Novelty Engine</a
+              >
+              <a
+                href="#blogs"
+                class="text-gray-300 hover:bg-gray-700 hover:text-white px-3 py-2 rounded-md text-sm font-medium"
+                >Blogs</a
+              >
+              <a
+                href="#eco-tech"
+                class="text-gray-300 hover:bg-gray-700 hover:text-white px-3 py-2 rounded-md text-sm font-medium"
+                >Eco-Tech</a
+              >
+              <a
+                href="#security"
+                class="text-gray-300 hover:bg-gray-700 hover:text-white px-3 py-2 rounded-md text-sm font-medium"
+                >Security</a
+              >
+              <a
+                href="#careers"
+                class="text-gray-300 hover:bg-gray-700 hover:text-white px-3 py-2 rounded-md text-sm font-medium"
+                >Careers</a
+              >
+              <button
+                id="currency-button"
+                class="text-gray-300 hover:bg-gray-700 hover:text-white px-3 py-2 rounded-md text-sm font-medium flex items-center"
+              >
+                <i class="ph-fill ph-currency-btc mr-1"></i> Rates
+              </button>
+              <button
+                id="login-button"
+                class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md text-sm font-medium shadow-lg glowing-effect"
+              >
+                Login / Register
+              </button>
+              <button
+                id="dashboard-button"
+                class="hidden bg-gray-700 text-white px-4 py-2 rounded-md text-sm font-medium"
+              >
+                <!-- User email appears here -->
+              </button>
+            </div>
+          </div>
+
+          <!-- Mobile Menu Button -->
+          <div class="-mr-2 flex md:hidden">
+            <button
+              id="menu-button"
+              type="button"
+              class="bg-gray-800 inline-flex items-center justify-center p-2 rounded-md text-gray-400 hover:text-white hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-white"
+              aria-controls="mobile-menu"
+              aria-expanded="false"
+            >
+              <span class="sr-only">Open main menu</span>
+              <i class="ph-bold ph-list text-2xl" id="menu-icon-open"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mobile menu, show/hide based on menu state. -->
+      <div class="md:hidden hidden" id="mobile-menu">
+        <div class="px-2 pt-2 pb-3 space-y-1 sm:px-3">
+          <a
+            href="#home"
+            class="text-gray-300 hover:bg-gray-700 hover:text-white block px-3 py-2 rounded-md text-base font-medium"
+            >Home</a
+          >
+          <a
+            href="#services"
+            class="text-gray-300 hover:bg-gray-700 hover:text-white block px-3 py-2 rounded-md text-base font-medium"
+            >Services</a
+          >
+          <a
+            href="#idea-engine"
+            class="text-gray-300 hover:bg-gray-700 hover:text-white block px-3 py-2 rounded-md text-base font-medium"
+            >Novelty Engine</a
+          >
+          <a
+            href="#blogs"
+            class="text-gray-300 hover:bg-gray-700 hover:text-white block px-3 py-2 rounded-md text-base font-medium"
+            >Blogs</a
+          >
+          <a
+            href="#eco-tech"
+            class="text-gray-300 hover:bg-gray-700 hover:text-white block px-3 py-2 rounded-md text-base font-medium"
+            >Eco-Tech</a
+          >
+          <a
+            href="#security"
+            class="text-gray-300 hover:bg-gray-700 hover:text-white block px-3 py-2 rounded-md text-base font-medium"
+            >Security</a
+          >
+          <a
+            href="#careers"
+            class="text-gray-300 hover:bg-gray-700 hover:text-white block px-3 py-2 rounded-md text-base font-medium"
+            >Careers</a
+          >
+          <button
+            id="mobile-login-button"
+            class="bg-blue-600 w-full text-left hover:bg-blue-700 text-white block px-3 py-2 rounded-md text-base font-medium mt-1"
+          >
+            Login / Register
+          </button>
+          <button
+            id="mobile-dashboard-button"
+            class="hidden bg-gray-700 w-full text-left text-white block px-3 py-2 rounded-md text-base font-medium mt-1"
+          >
+            <!-- User email appears here -->
+          </button>
+        </div>
+      </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="relative overflow-hidden">
+      <!-- Hero Section -->
+      <section
+        id="home"
+        class="relative h-screen min-h-[700px] flex items-center justify-center text-center px-4"
+        style="
+          background-image: linear-gradient(
+              rgba(10, 10, 26, 0.8),
+              rgba(10, 10, 26, 1)
+            ),
+            url('https://placehold.co/1920x1080/0a0a1a/1e1e2e?text=Eco+Wash+Tech');
+          background-size: cover;
+          background-position: center;
+        "
+      >
+        <div class="absolute inset-0 bg-black/50"></div>
+        <div class="relative z-10">
+          <h1
+            class="text-5xl md:text-7xl font-extrabold text-white glowing-text leading-tight"
+          >
+            The Future of Car Care.
+          </h1>
+          <h2
+            class="text-5xl md:text-7xl font-extrabold text-blue-400 glowing-text mt-2"
+          >
+            Powered by Green Tech.
+          </h2>
+          <p class="mt-6 max-w-2xl mx-auto text-lg md:text-xl text-gray-300">
+            Experience an all-rounder car wash that's smart, sustainable, and
+            hi-tech. We use AI-optimized green resources for a clean you can
+            feel good about.
+          </p>
+          <div
+            class="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4"
+          >
+            <button
+              id="book-now-button"
+              class="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white text-lg font-semibold px-10 py-4 rounded-lg shadow-xl glowing-effect transition-transform duration-200 transform hover:scale-105"
+            >
+              Book Your Eco-Wash
+            </button>
+            <a
+              href="#idea-engine"
+              class="w-full sm:w-auto bg-gray-700/50 backdrop-blur-sm border border-gray-600 hover:bg-gray-700 text-white text-lg font-semibold px-10 py-4 rounded-lg shadow-lg transition-colors duration-200"
+            >
+              Test Your Idea <i class="ph-fill ph-lightbulb ml-1"></i>
+            </a>
+          </div>
+        </div>
+        <!-- Background glow elements -->
+        <div
+          class="absolute top-1/4 left-1/4 w-72 h-72 bg-blue-600/20 rounded-full filter blur-3xl opacity-50 animate-pulse"
+        ></div>
+        <div
+          class="absolute bottom-1/4 right-1/4 w-72 h-72 bg-teal-500/20 rounded-full filter blur-3xl opacity-50 animate-pulse"
+          style="animation-delay: 2s"
+        ></div>
+      </section>
+
+      <!-- Services Section -->
+      <section id="services" class="py-20 md:py-32 px-4 bg-gray-900/50">
+        <div class="max-w-7xl mx-auto">
+          <h2 class="text-4xl font-bold text-center text-white mb-4">
+            Our Service Plans
+          </h2>
+          <p class="text-lg text-gray-400 text-center mb-16 max-w-2xl mx-auto">
+            Choose your level of clean. All services are backed by our "Made in
+            India" tech guarantee.
+          </p>
+
+          <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
+            <!-- Freemium Plan -->
+            <div
+              class="bg-gray-800 p-8 rounded-2xl shadow-lg border border-gray-700 flex flex-col"
+            >
+              <h3 class="text-2xl font-bold text-white mb-2">Basic Wash</h3>
+              <p class="text-4xl font-extrabold text-white mb-4">Free</p>
+              <p class="text-gray-400 mb-6 min-h-[50px]">
+                Our 'Freemium' service. A quick, efficient rinse and exterior
+                clean.
+              </p>
+              <ul class="space-y-3 text-gray-300 mb-8 flex-grow">
+                <li class="flex items-center">
+                  <i class="ph-fill ph-check-circle text-green-400 mr-3"></i
+                  >Exterior Water Rinse
+                </li>
+                <li class="flex items-center">
+                  <i class="ph-fill ph-check-circle text-green-400 mr-3"></i
+                  >Tire Shine
+                </li>
+                <li class="flex items-center">
+                  <i class="ph-fill ph-x-circle text-gray-500 mr-3"></i>Interior
+                  Vacuum
+                </li>
+                <li class="flex items-center">
+                  <i class="ph-fill ph-x-circle text-gray-500 mr-3"></i>AI
+                  Diagnostic Scan
+                </li>
+              </ul>
+              <button
+                class="w-full bg-gray-600 hover:bg-gray-700 text-white font-semibold py-3 rounded-lg transition-colors"
+              >
+                Select Plan
+              </button>
+            </div>
+
+            <!-- Paid Plan (Main) -->
+            <div
+              class="bg-gradient-to-br from-blue-600 to-indigo-700 p-8 rounded-2xl shadow-2xl border border-blue-400 flex flex-col relative overflow-hidden glowing-effect"
+            >
+              <span
+                class="absolute top-0 right-0 bg-yellow-300 text-gray-900 text-xs font-bold px-3 py-1 rounded-bl-lg"
+                >Most Popular</span
+              >
+              <h3 class="text-2xl font-bold text-white mb-2">
+                Eco-Premium Wash
+              </h3>
+              <p class="text-4xl font-extrabold text-white mb-4">₹1,200</p>
+              <p class="text-blue-100 mb-6 min-h-[50px]">
+                The full experience. Deep clean using green resources and
+                AI-powered diagnostics.
+              </p>
+              <ul class="space-y-3 text-white mb-8 flex-grow">
+                <li class="flex items-center">
+                  <i class="ph-fill ph-check-circle text-yellow-300 mr-3"></i
+                  >Full Exterior Eco-Wash
+                </li>
+                <li class="flex items-center">
+                  <i class="ph-fill ph-check-circle text-yellow-300 mr-3"></i
+                  >Detailed Interior Vacuum
+                </li>
+                <li class="flex items-center">
+                  <i class="ph-fill ph-check-circle text-yellow-300 mr-3"></i
+                  >Eco-Friendly Wax
+                </li>
+                <li class="flex items-center">
+                  <i class="ph-fill ph-check-circle text-yellow-300 mr-3"></i>AI
+                  Diagnostic Scan
+                </li>
+              </ul>
+              <button
+                onclick="toggleModal('payment-modal', true)"
+                class="w-full bg-white hover:bg-gray-200 text-blue-700 font-semibold py-3 rounded-lg transition-colors shadow-lg"
+              >
+                Book Premium
+              </button>
+            </div>
+
+            <!-- Paid Plan (Enterprise/Download) -->
+            <div
+              class="bg-gray-800 p-8 rounded-2xl shadow-lg border border-gray-700 flex flex-col"
+            >
+              <h3 class="text-2xl font-bold text-white mb-2">
+                Pro Fleet + Novelty
+              </h3>
+              <p class="text-4xl font-extrabold text-white mb-4">Contact Us</p>
+              <p class="text-gray-400 mb-6 min-h-[50px]">
+                For commercial clients. Includes fleet management and full
+                access to our "Idea-Veda" Novelty Engine.
+              </p>
+              <ul class="space-y-3 text-gray-300 mb-8 flex-grow">
+                <li class="flex items-center">
+                  <i class="ph-fill ph-check-circle text-green-400 mr-3"></i>All
+                  Eco-Premium Features
+                </li>
+                <li class="flex items-center">
+                  <i class="ph-fill ph-check-circle text-green-400 mr-3"></i
+                  >Downloadable Client App
+                </li>
+                <li class="flex items-center">
+                  <i class="ph-fill ph-check-circle text-green-400 mr-3"></i
+                  >Priority AI Support
+                </li>
+                <li class="flex items-center">
+                  <i class="ph-fill ph-check-circle text-green-400 mr-3"></i
+                  >Access to "Idea-Veda" Engine
+                </li>
+              </ul>
+              <button
+                class="w-full bg-gray-600 hover:bg-gray-700 text-white font-semibold py-3 rounded-lg transition-colors"
+              >
+                Contact Sales
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Idea-Veda Novelty Engine Section -->
+      <section id="idea-engine" class="py-20 md:py-32 px-4">
+        <div class="max-w-4xl mx-auto text-center">
+          <i
+            class="ph-fill ph-brain text-7xl text-blue-400 glowing-text mb-4"
+          ></i>
+          <h2 class="text-4xl font-bold text-white mb-4">
+            The "Idea-Veda" Novelty Engine
+          </h2>
+          <p class="text-lg text-gray-400 mb-10 max-w-2xl mx-auto">
+            A World-Class Feature for Paid Users. Have a globally transformative
+            idea? Use our patented, innovative AI to scan a 10 Trillion SQL
+            Database of global concepts, patents, and research—powered by a
+            Google-like database, but inherently different and innovative.
+          </p>
+          <button
+            id="idea-engine-button"
+            class="bg-blue-600 hover:bg-blue-700 text-white text-lg font-semibold px-10 py-4 rounded-lg shadow-xl glowing-effect transition-transform duration-200 transform hover:scale-105"
+          >
+            Access the Novelty Engine
+          </button>
+        </div>
+      </section>
+
+      <!-- Blogs Section -->
+      <section id="blogs" class="py-20 md:py-32 px-4 bg-gray-900/50">
+        <div class="max-w-7xl mx-auto">
+          <h2 class="text-4xl font-bold text-center text-white mb-4">
+            Our Research & Blogs
+          </h2>
+          <p class="text-lg text-gray-400 text-center mb-16 max-w-2xl mx-auto">
+            Powered by our auto-updating AI and SEO marketing strategies to keep
+            you informed.
+          </p>
+
+          <div
+            class="max-w-3xl mx-auto bg-gray-800 rounded-2xl shadow-lg border border-gray-700 overflow-hidden flex flex-col md:flex-row"
+          >
+            <img
+              src="https://placehold.co/600x400/0f172a/3b82f6?text=AI+Vehicle+Diagnostics"
+              alt="AI scanning a car"
+              class="w-full md:w-1/3 h-64 md:h-auto object-cover"
+            />
+            <div class="p-8">
+              <h3 class="text-2xl font-bold text-white mb-3">
+                The AI Revolution in Vehicle Maintenance: Beyond the Car Wash
+              </h3>
+              <p class="text-gray-400 mb-6 line-clamp-3">
+                In today's dynamic automotive landscape, artificial intelligence
+                is no longer a futuristic concept; it's a present-day reality
+                transforming everything from vehicle diagnostics to customer
+                service. At The ChitraHarsha Eco-Vahana, we are at the forefront
+                of this change...
+              </p>
+              <button
+                id="blog-read-more"
+                class="font-semibold text-blue-400 hover:text-blue-300"
+              >
+                Read Full Article (SEO Ranked) &rarr;
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Eco-Tech Section -->
+      <section id="eco-tech" class="py-20 md:py-32 px-4">
+        <div class="max-w-7xl mx-auto text-center">
+          <h2 class="text-4xl font-bold text-white mb-4">
+            Our Hi-Tech Green Platform
+          </h2>
+          <p class="text-lg text-gray-400 mb-16 max-w-3xl mx-auto">
+            We're not just a car wash. We're a technology company compliant with
+            all Indian Government rules and policies for a sustainable future.
+          </p>
+
+          <div class="grid md:grid-cols-4 gap-8 text-left">
+            <!-- Feature 1: AI/ML Optimization -->
+            <div
+              class="bg-gray-800 p-6 rounded-2xl border border-gray-700 hover:border-blue-500 transition-all transform hover:-translate-y-1"
+            >
+              <i class="ph-fill ph-brain text-4xl text-blue-400 mb-4"></i>
+              <h3 class="text-xl font-semibold text-white mb-2">
+                Advanced AI & NLP
+              </h3>
+              <p class="text-gray-400">
+                Our core AI models optimize water recycling, electricity usage,
+                and consumable distribution, saving resources and costs. NLP
+                powers our smart assistants.
+              </p>
+            </div>
+            <!-- Feature 2: 3D Modeling -->
+            <div
+              class="bg-gray-800 p-6 rounded-2xl border border-gray-700 hover:border-blue-500 transition-all transform hover:-translate-y-1"
+            >
+              <i class="ph-fill ph-cube text-4xl text-blue-400 mb-4"></i>
+              <h3 class="text-xl font-semibold text-white mb-2">
+                Real-Time 3D Modeling
+              </h3>
+              <p class="text-gray-400">
+                Use our web app to visualize your wash package on a 3D model of
+                your exact car. See the results before you even arrive.
+              </p>
+            </div>
+            <!-- Feature 3: Image Scan Diagnostics -->
+            <div
+              class="bg-gray-800 p-6 rounded-2xl border border-gray-700 hover:border-blue-500 transition-all transform hover:-translate-y-1"
+            >
+              <i class="ph-fill ph-scan text-4xl text-blue-400 mb-4"></i>
+              <h3 class="text-xl font-semibold text-white mb-2">
+                AI Image Scan
+              </h3>
+              <p class="text-gray-400">
+                Similar to Google Lens, snap a photo of your car to get an
+                instant quote, identify exterior issues, and get service
+                recommendations from our AI.
+              </p>
+            </div>
+            <!-- Feature 4: Lightning-Fast Data -->
+            <div
+              class="bg-gray-800 p-6 rounded-2xl border border-gray-700 hover:border-blue-500 transition-all transform hover:-translate-y-1"
+            >
+              <i class="ph-fill ph-lightning text-4xl text-blue-400 mb-4"></i>
+              <h3 class="text-xl font-semibold text-white mb-2">
+                AI Data Compression
+              </h3>
+              <p class="text-gray-400">
+                Innovative strategies for data conversion to small sizes. Our
+                AI-powered "data-mosaicing" makes storage light and powerful,
+                ensuring lightning-fast performance.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Security Section -->
+      <section id="security" class="py-20 md:py-32 px-4 bg-gray-900/50">
+        <div class="max-w-7xl mx-auto text-center">
+          <h2 class="text-4xl font-bold text-white mb-4">
+            Quantum-Level Security
+          </h2>
+          <p class="text-lg text-gray-400 mb-16 max-w-3xl mx-auto">
+            Your data and transactions are protected by the most advanced
+            security protocols available, fully compliant with global and Indian
+            regulatory standards.
+          </p>
+
+          <div class="grid md:grid-cols-3 gap-8 text-left">
+            <!-- Feature 1: Blockchain -->
+            <div
+              class="bg-gray-800 p-6 rounded-2xl border border-gray-700 hover:border-green-500 transition-all transform hover:-translate-y-1"
+            >
+              <i class="ph-fill ph-link text-4xl text-green-400 mb-4"></i>
+              <h3 class="text-xl font-semibold text-white mb-2">
+                Blockchain Encryption
+              </h3>
+              <p class="text-gray-400">
+                All transactions, payments (UPI & Crypto), and sensitive
+                employee data are encrypted and verified on a private,
+                high-speed blockchain management system.
+              </p>
+            </div>
+            <!-- Feature 2: Dark Web Monitoring -->
+            <div
+              class="bg-gray-800 p-6 rounded-2xl border border-gray-700 hover:border-green-500 transition-all transform hover:-translate-y-1"
+            >
+              <i
+                class="ph-fill ph-shield-warning text-4xl text-green-400 mb-4"
+              ></i>
+              <h3 class="text-xl font-semibold text-white mb-2">
+                Dark Web Monitoring
+              </h3>
+              <p class="text-gray-400">
+                We proactively monitor the dark web for compromised credentials
+                associated with our platform, alerting you immediately to any
+                potential threats.
+              </p>
+            </div>
+            <!-- Feature 3: Anti-Phishing -->
+            <div
+              class="bg-gray-800 p-6 rounded-2xl border border-gray-700 hover:border-green-500 transition-all transform hover:-translate-y-1"
+            >
+              <i class="ph-fill ph-virus text-4xl text-green-400 mb-4"></i>
+              <h3 class="text-xl font-semibold text-white mb-2">
+                Malware & Phishing Guard
+              </h3>
+              <p class="text-gray-400">
+                Our platform uses AI models to detect and neutralize malware and
+                phishing attempts in real-time, ensuring a safe browsing
+                experience as per Google's standards.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SEO/Marketing Section -->
+      <section id="seo-marketing" class="py-20 md:py-32 px-4">
+        <div class="max-w-7xl mx-auto text-center">
+          <h2 class="text-4xl font-bold text-white mb-4">
+            Auto-Updating SEO & Marketing
+          </h2>
+          <p class="text-lg text-gray-400 mb-16 max-w-3xl mx-auto">
+            Our platform is a dynamic app, built with latest data-trained
+            modules for continuous, auto-updating SEO and marketing strategies
+            to ensure global reach.
+          </p>
+
+          <div class="grid md:grid-cols-3 gap-8 text-left">
+            <div class="bg-gray-800 p-6 rounded-2xl border border-gray-700">
+              <i class="ph-fill ph-trend-up text-4xl text-purple-400 mb-4"></i>
+              <h3 class="text-xl font-semibold text-white mb-2">
+                Dynamic Keyword Ranking
+              </h3>
+              <p class="text-gray-400">
+                Our AI monitors global search trends and auto-updates our blog
+                content and metadata to capture emerging keywords, ensuring
+                constant high ranking.
+              </p>
+            </div>
+            <div class="bg-gray-800 p-6 rounded-2xl border border-gray-700">
+              <i class="ph-fill ph-article text-4xl text-purple-400 mb-4"></i>
+              <h3 class="text-xl font-semibold text-white mb-2">
+                SEO-Optimized Content
+              </h3>
+              <p class="text-gray-400">
+                Long-form blog content (1500+ words) is generated by our AI,
+                packed with relevant keywords, internal links, and realistic
+                images to drive organic traffic.
+              </p>
+            </div>
+            <div class="bg-gray-800 p-6 rounded-2xl border border-gray-700">
+              <i class="ph-fill ph-robot text-4xl text-purple-400 mb-4"></i>
+              <h3 class="text-xl font-semibold text-white mb-2">
+                Auto-Update Modules
+              </h3>
+              <p class="text-gray-400">
+                All AI and data modules are designed to auto-update with the
+                latest relevant data, making the platform more powerful and
+                light over time without manual intervention.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Careers Section -->
+      <section id="careers" class="py-20 md:py-32 px-4 bg-gray-900/50">
+        <div class="max-w-4xl mx-auto text-center">
+          <h2 class="text-4xl font-bold text-white mb-4">Join Our Mission</h2>
+          <p class="text-lg text-gray-400 mb-10">
+            We are building the future of sustainable technology, "Made in
+            India". We're hiring for all roles, from AI engineering to finance.
+            Register in our corporate portal to apply.
+          </p>
+          <button
+            onclick="toggleModal('login-modal', true); document.getElementById('registrationType').value='corporate'; document.getElementById('registrationType').dispatchEvent(new Event('change'));"
+            class="bg-blue-600 hover:bg-blue-700 text-white text-lg font-semibold px-10 py-4 rounded-lg shadow-xl glowing-effect transition-transform duration-200 transform hover:scale-105"
+          >
+            Apply for a Job Role
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-gray-900 border-t border-gray-700/50 pt-16 pb-8 px-4">
+      <div class="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-4 gap-8">
+        <!-- Brand & Compliance -->
+        <div class="md:col-span-2">
+          <span class="text-2xl font-bold text-white glowing-text">
+            The ChitraHarsha <span class="text-blue-400">Eco-Vahana</span>
+          </span>
+          <p class="mt-4 text-gray-400">
+            A ChitraHarshaVPK Ventures Pvt. Ltd. Initiative. Pioneering
+            AI-Driven, sustainable solutions.
+          </p>
+          <div class="mt-4 space-y-2">
+            <p class="text-sm text-green-400 flex items-center">
+              <i class="ph-fill ph-shield-check mr-2"></i> Adheres to all Indian
+              Government Rules & Policies.
+            </p>
+            <p class="text-sm text-blue-300 flex items-center">
+              <i class="ph-fill ph-globe mr-2"></i> Future-Ready & Ready for
+              Commercial Use.
+            </p>
+            <p class="text-lg font-bold text-white mt-2">Made in India</p>
+          </div>
+        </div>
+
+        <!-- Quick Links -->
+        <div>
+          <h4 class="text-lg font-semibold text-white mb-4">Quick Links</h4>
+          <ul class="space-y-2">
+            <li>
+              <a href="#home" class="text-gray-400 hover:text-white">Home</a>
+            </li>
+            <li>
+              <a href="#services" class="text-gray-400 hover:text-white"
+                >Services</a
+              >
+            </li>
+            <li>
+              <a href="#idea-engine" class="text-gray-400 hover:text-white"
+                >Novelty Engine</a
+              >
+            </li>
+            <li>
+              <a href="#blogs" class="text-gray-400 hover:text-white">Blogs</a>
+            </li>
+            <li>
+              <a href="#eco-tech" class="text-gray-400 hover:text-white"
+                >Eco-Tech</a
+              >
+            </li>
+            <li>
+              <a href="#security" class="text-gray-400 hover:text-white"
+                >Security</a
+              >
+            </li>
+            <li>
+              <a href="#careers" class="text-gray-400 hover:text-white"
+                >Careers</a
+              >
+            </li>
+          </ul>
+        </div>
+
+        <!-- Legal -->
+        <div>
+          <h4 class="text-lg font-semibold text-white mb-4">Legal & Support</h4>
+          <ul class="space-y-2">
+            <li>
+              <button
+                id="about-link"
+                class="text-gray-400 hover:text-white text-left bg-transparent border-none p-0 cursor-pointer"
+              >
+                About Us
+              </button>
+            </li>
+            <li>
+              <button
+                id="faq-link"
+                class="text-gray-400 hover:text-white text-left bg-transparent border-none p-0 cursor-pointer"
+              >
+                FAQs
+              </button>
+            </li>
+            <li>
+              <button
+                id="privacy-link"
+                class="text-gray-400 hover:text-white text-left bg-transparent border-none p-0 cursor-pointer"
+              >
+                Privacy Policy
+              </button>
+            </li>
+            <li>
+              <button
+                id="terms-link"
+                class="text-gray-400 hover:text-white text-left bg-transparent border-none p-0 cursor-pointer"
+              >
+                Terms & Conditions
+              </button>
+            </li>
+          </ul>
+        </div>
+      </div>
+      <div
+        class="mt-12 border-t border-gray-700 pt-8 text-center text-gray-500"
+      >
+        <p>
+          &copy; 2025 The ChitraHarshaVPK Ventures Pvt. Ltd. All rights
+          reserved.
+        </p>
+        <p class="text-xs mt-2">
+          Registered Trademark & Patent Pending. All features, concepts, and AI
+          models, including the "Idea-Veda" Novelty Engine, are the protected
+          copyrights and intellectual property of The ChitraHarshaVPK Ventures.
+        </p>
+      </div>
+    </footer>
+
+    <!-- Modals -->
+
+    <!-- 1. Login/Registration Modal -->
+    <div
+      id="login-modal"
+      class="hidden fixed inset-0 z-50 items-center justify-center p-4 modal-backdrop"
+    >
+      <div
+        class="bg-gray-800 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto border border-gray-700 glowing-effect"
+      >
+        <div
+          class="flex justify-between items-center p-6 border-b border-gray-700"
+        >
+          <h3 id="login-form-title" class="text-2xl font-bold text-white">
+            Customer Registration
+          </h3>
+          <button id="close-login-modal" class="text-gray-400 hover:text-white">
+            <i class="ph-bold ph-x text-3xl"></i>
+          </button>
+        </div>
+        <div class="p-8">
+          <form id="registration-form">
+            <!-- Registration Type Selector -->
+            <div class="mb-6">
+              <label
+                for="registrationType"
+                class="block text-sm font-medium text-gray-300 mb-2"
+                >Registration Type</label
+              >
+              <select
+                id="registrationType"
+                class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="customer">Customer (For Booking Washes)</option>
+                <option value="corporate">Corporate / Job Applicant</option>
+              </select>
+            </div>
+
+            <!-- Customer Fields (Default) -->
+            <div id="customer-fields">
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    for="customerName"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >Full Name</label
+                  >
+                  <input
+                    type="text"
+                    id="customerName"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                    placeholder="Enter your name"
+                  />
+                </div>
+                <div>
+                  <label
+                    for="customerEmail"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >Email Address*</label
+                  >
+                  <input
+                    type="email"
+                    id="customerEmail"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                    placeholder="you@example.com"
+                    required
+                  />
+                </div>
+                <div class="md:col-span-2">
+                  <label
+                    for="customerPassword"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >Create Password*</label
+                  >
+                  <input
+                    type="password"
+                    id="customerPassword"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                    placeholder="Min. 8 characters"
+                    required
+                  />
+                </div>
+              </div>
+            </div>
+
+            <!-- Corporate/Applicant Fields (Hidden by default) -->
+            <!-- This section implements the detailed registration from the PDF -->
+            <div id="corporate-fields" class="hidden">
+              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <!-- Credentials -->
+                <div
+                  class="lg:col-span-3 text-lg font-semibold text-blue-300 mb-2 border-b border-gray-600 pb-1"
+                >
+                  Login Credentials
+                </div>
+                <div>
+                  <label
+                    for="corporateEmail"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >Email / Mobile*</label
+                  >
+                  <input
+                    type="text"
+                    id="corporateEmail"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                    placeholder="Enter Email or Mobile"
+                    required
+                  />
+                </div>
+                <div>
+                  <label
+                    for="corporatePassword"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >Create Password*</label
+                  >
+                  <input
+                    type="password"
+                    id="corporatePassword"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                    placeholder="Min. 8 characters"
+                    required
+                  />
+                </div>
+                <div>
+                  <label
+                    for="department"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >Applying for Department</label
+                  >
+                  <select
+                    id="department"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                  >
+                    <option>Select Department</option>
+                    <option value="hr">HR</option>
+                    <option value="finance">Finance</option>
+                    <option value="ceo_office">CEO Office</option>
+                    <option value="brainstormers">Brainstormers</option>
+                    <option value="data_analyst">Data Analysts</option>
+                    <option value="data_scientist">Data Scientists</option>
+                    <option value="research">Research & Development</option>
+                    <option value="wash_technician">Wash Technician</option>
+                    <option value="ai_systems">AI Systems</option>
+                    <option value="other">Other</option>
+                  </select>
+                </div>
+
+                <!-- Personal Details -->
+                <div
+                  class="lg:col-span-3 text-lg font-semibold text-blue-300 mb-2 mt-4 border-b border-gray-600 pb-1"
+                >
+                  Personal Details
+                </div>
+                <div class="lg:col-span-3">
+                  <label
+                    for="address"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >Address / Street</label
+                  >
+                  <input
+                    type="text"
+                    id="address"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                  />
+                </div>
+                <div>
+                  <label
+                    for="city"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >City</label
+                  >
+                  <input
+                    type="text"
+                    id="city"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                  />
+                </div>
+                <div>
+                  <label
+                    for="state"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >State</label
+                  >
+                  <input
+                    type="text"
+                    id="state"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                  />
+                </div>
+                <div>
+                  <label
+                    for="pincode"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >Pin code</label
+                  >
+                  <input
+                    type="text"
+                    id="pincode"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                  />
+                </div>
+                <div>
+                  <label
+                    for="mobile"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >Mobile Number</label
+                  >
+                  <input
+                    type="tel"
+                    id="mobile"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                  />
+                </div>
+
+                <!-- ID & Bank Details -->
+                <div
+                  class="lg:col-span-3 text-lg font-semibold text-blue-300 mb-2 mt-4 border-b border-gray-600 pb-1"
+                >
+                  Verification Details
+                </div>
+                <div>
+                  <label
+                    for="idProofType"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >ID Proof Type</label
+                  >
+                  <select
+                    id="idProofType"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                  >
+                    <option value="aadhaar">Aadhaar Card</option>
+                    <option value="pan">PAN Card</option>
+                  </select>
+                </div>
+                <div class="md:col-span-2">
+                  <label
+                    for="idProofNumber"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >ID Proof Number</label
+                  >
+                  <input
+                    type="text"
+                    id="idProofNumber"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                  />
+                </div>
+                <div class="lg:col-span-3 text-sm text-gray-400">
+                  Bank details are required for processing payroll for
+                  successful applicants.
+                </div>
+                <div>
+                  <label
+                    for="bankAccount"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >Bank Account Number</label
+                  >
+                  <input
+                    type="text"
+                    id="bankAccount"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                  />
+                </div>
+                <div>
+                  <label
+                    for="bankName"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >Bank Name</label
+                  >
+                  <input
+                    type="text"
+                    id="bankName"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                  />
+                </div>
+                <div>
+                  <label
+                    for="ifscCode"
+                    class="block text-sm font-medium text-gray-300 mb-1"
+                    >IFSC Code</label
+                  >
+                  <input
+                    type="text"
+                    id="ifscCode"
+                    class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <!-- Form Footer -->
+            <div
+              class="mt-8 pt-6 border-t border-gray-700 flex flex-col md:flex-row justify-between items-center"
+            >
+              <button
+                type="submit"
+                class="w-full md:w-auto bg-blue-600 hover:bg-blue-700 text-white text-lg font-semibold px-10 py-3 rounded-lg shadow-lg glowing-effect transition-transform duration-200 transform hover:scale-105"
+              >
+                Register
+              </button>
+              <div class="mt-4 md:mt-0 text-sm text-gray-400 text-right">
+                <p>
+                  Already have an account?
+                  <a href="#" class="text-blue-400 hover:underline"
+                    >Login here</a
+                  >
+                </p>
+                <p class="text-green-400 flex items-center justify-end mt-1">
+                  <i class="ph-fill ph-lock mr-1"></i> Protected by OTP,
+                  Passkey, & Dark Web Monitoring.
+                </p>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. Payment Modal -->
+    <div
+      id="payment-modal"
+      class="hidden fixed inset-0 z-50 items-center justify-center p-4 modal-backdrop"
+    >
+      <div
+        class="bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md border border-gray-700 glowing-effect"
+      >
+        <div
+          class="flex justify-between items-center p-6 border-b border-gray-700"
+        >
+          <h3 class="text-2xl font-bold text-white">Complete Your Booking</h3>
+          <button
+            id="close-payment-modal"
+            class="text-gray-400 hover:text-white"
+          >
+            <i class="ph-bold ph-x text-3xl"></i>
+          </button>
+        </div>
+        <div class="p-8">
+          <p class="text-gray-300 mb-6">
+            Please select your preferred payment method for the Eco-Premium Wash
+            (₹1,200).
+          </p>
+          <div class="space-y-4">
+            <button
+              class="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-4 rounded-lg text-lg flex items-center justify-center gap-2 glowing-effect transform transition-transform hover:scale-105"
+            >
+              <i class="ph-fill ph-rocket-launch text-2xl"></i>
+              Pay with The ChitraHarsha VPK Pay
+            </button>
+            <button
+              class="w-full bg-gray-700 hover:bg-gray-600 text-white font-semibold py-4 rounded-lg text-lg flex items-center justify-center gap-2 transform transition-transform hover:scale-105"
+            >
+              <i class="ph-fill ph-currency-btc text-2xl"></i>
+              Pay with Cryptocurrency
+            </button>
+          </div>
+          <p class="text-xs text-gray-500 mt-6 text-center">
+            All transactions are secured with high-level Blockchain encryption
+            and quantum-level security protocols.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. AI Chat Modal (Floating Button) -->
+    <button
+      id="ai-chat-button"
+      class="fixed bottom-6 right-6 bg-blue-600 hover:bg-blue-700 text-white p-4 rounded-full shadow-2xl glowing-effect z-40 transform transition-transform hover:scale-110"
+    >
+      <i class="ph-fill ph-chat-circle-dots text-4xl"></i>
+    </button>
+    <div
+      id="chat-modal"
+      class="hidden fixed inset-0 z-50 items-center justify-center p-4 modal-backdrop"
+    >
+      <div
+        class="bg-gray-800 rounded-2xl shadow-2xl w-full max-w-lg h-[70vh] max-h-[600px] border border-gray-700 glowing-effect flex flex-col"
+      >
+        <div
+          class="flex justify-between items-center p-4 border-b border-gray-700 flex-shrink-0"
+        >
+          <h3 class="text-xl font-bold text-white">Chat with Vahana-Mitra</h3>
+          <button id="close-chat-modal" class="text-gray-400 hover:text-white">
+            <i class="ph-bold ph-x text-2xl"></i>
+          </button>
+        </div>
+        <div
+          id="chat-body"
+          class="p-4 flex-grow overflow-y-auto flex flex-col space-y-2"
+        >
+          <!-- Chat messages will be injected here -->
+          <div
+            class="bg-gray-700 text-gray-200 self-start rounded-lg p-3 max-w-[80%] rounded-bl-none"
+          >
+            Hello! I'm Vahana-Mitra, your AI assistant. How can I help you with
+            our eco-wash services today?
+          </div>
+        </div>
+        <form
+          id="chat-form"
+          class="p-4 border-t border-gray-700 flex-shrink-0 flex gap-2"
+        >
+          <input
+            type="text"
+            id="chat-input"
+            class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            placeholder="Ask about our services..."
+          />
+          <button
+            type="submit"
+            class="bg-blue-600 hover:bg-blue-700 text-white p-3 rounded-lg"
+          >
+            <i class="ph-fill ph-paper-plane-right text-2xl"></i>
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- 4. Currency Converter Modal -->
+    <div
+      id="currency-modal"
+      class="hidden fixed inset-0 z-50 items-center justify-center p-4 modal-backdrop"
+    >
+      <div
+        class="bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md border border-gray-700 glowing-effect"
+      >
+        <div
+          class="flex justify-between items-center p-6 border-b border-gray-700"
+        >
+          <h3 class="text-2xl font-bold text-white">Live Currency Tracker</h3>
+          <button
+            id="close-currency-modal"
+            class="text-gray-400 hover:text-white"
+          >
+            <i class="ph-bold ph-x text-3xl"></i>
+          </button>
+        </div>
+        <div id="currency-display" class="p-8 text-white">
+          <!-- Currency data will be injected here -->
+          <div class="text-white">Loading live rates...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. Global Message Box -->
+    <div
+      id="message-box"
+      class="hidden fixed top-5 right-5 z-50 max-w-sm p-4 rounded-lg shadow-lg text-white"
+    >
+      <span id="message-text"></span>
+      <button id="close-message-box" class="ml-4 text-white font-bold">
+        &times;
+      </button>
+    </div>
+
+    <!-- 6. Content Modals (About, FAQ, Privacy, Terms) -->
+
+    <!-- About Us Modal -->
+    <div
+      id="about-modal"
+      class="hidden fixed inset-0 z-50 items-center justify-center p-4 modal-backdrop"
+    >
+      <div
+        class="bg-gray-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] border border-gray-700 glowing-effect flex flex-col"
+      >
+        <div
+          class="flex justify-between items-center p-6 border-b border-gray-700"
+        >
+          <h3 class="text-2xl font-bold text-white">About Us</h3>
+          <button id="close-about-modal" class="text-gray-400 hover:text-white">
+            <i class="ph-bold ph-x text-3xl"></i>
+          </button>
+        </div>
+        <div class="p-8 overflow-y-auto modal-content-wrapper">
+          <div class="modal-content">
+            <h2>Our Mission</h2>
+            <p>
+              The ChitraHarsha Eco-Vahana is a flagship project by The
+              ChitraHarshaVPK Ventures Pvt. Ltd. We are pioneering AI-driven,
+              sustainable innovations, starting with the car care industry. Our
+              mission is to integrate advanced technology with environmental
+              responsibility, providing services that are not only high-quality
+              but also green.
+            </p>
+            <p>
+              We are a "Made in India" company, committed to building
+              future-ready solutions that comply with all Indian Government
+              rules and policies. Our platform is built on a foundation of
+              high-level security, including quantum-level principles and
+              blockchain encryption, to protect our users and clients.
+            </p>
+
+            <h3>Core Tenets</h3>
+            <ul>
+              <li>
+                <strong>Innovation:</strong> Utilizing the latest AI/ML models
+                and NLP to optimize resource usage and enhance customer
+                experience.
+              </li>
+              <li>
+                <strong>Sustainability:</strong> Focusing on green resources,
+                water recycling, and a minimal carbon footprint.
+              </li>
+              <li>
+                <strong>Security:</strong> Implementing next-generation
+                security, including dark web monitoring and proactive threat
+                detection.
+              </li>
+              <li>
+                <strong>Compliance:</strong> Adhering strictly to all national
+                and global regulations for data and financial security.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- FAQs Modal -->
+    <div
+      id="faq-modal"
+      class="hidden fixed inset-0 z-50 items-center justify-center p-4 modal-backdrop"
+    >
+      <div
+        class="bg-gray-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] border border-gray-700 glowing-effect flex flex-col"
+      >
+        <div
+          class="flex justify-between items-center p-6 border-b border-gray-700"
+        >
+          <h3 class="text-2xl font-bold text-white">
+            Frequently Asked Questions
+          </h3>
+          <button id="close-faq-modal" class="text-gray-400 hover:text-white">
+            <i class="ph-bold ph-x text-3xl"></i>
+          </button>
+        </div>
+        <div class="p-8 overflow-y-auto modal-content-wrapper">
+          <div class="modal-content">
+            <h3>Q: What makes your service "eco-friendly"?</h3>
+            <p>
+              Our eco-wash system uses AI-powered models to optimize water
+              usage, recycling up to 80% of water per wash. We also use
+              biodegradable, plant-based soaps and source our station's energy
+              from green resources.
+            </p>
+
+            <h3>Q: What is the "AI Diagnostic Scan"?</h3>
+            <p>
+              The AI Diagnostic Scan, available with our Eco-Premium package,
+              uses high-resolution cameras and machine learning models to scan
+              your vehicle's exterior. It can identify minor scratches, paint
+              chips, tire tread wear, and other potential issues, providing you
+              with a detailed report.
+            </p>
+
+            <h3>Q: What is the "Idea-Veda" Novelty Engine?</h3>
+            <p>
+              This is our patent-pending, premium AI service that allows
+              innovators to check their ideas against a massive "10 Trillion SQL
+              Database" of global concepts, patents, and research. It helps you
+              understand the novelty and transformative potential of your idea
+              before you invest further.
+            </p>
+
+            <h3>
+              Q: How do you protect my data, especially if I apply for a job?
+            </h3>
+            <p>
+              Data security is our top priority. All personal information, from
+              customer details to corporate applicant data (like bank info and
+              ID proofs), is encrypted using quantum-level security standards.
+              We employ 24/7 dark web monitoring for credentials and ensure all
+              data handling is compliant with Indian IT acts and policies.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Privacy Policy Modal -->
+    <div
+      id="privacy-modal"
+      class="hidden fixed inset-0 z-50 items-center justify-center p-4 modal-backdrop"
+    >
+      <div
+        class="bg-gray-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] border border-gray-700 glowing-effect flex flex-col"
+      >
+        <div
+          class="flex justify-between items-center p-6 border-b border-gray-700"
+        >
+          <h3 class="text-2xl font-bold text-white">Privacy Policy</h3>
+          <button
+            id="close-privacy-modal"
+            class="text-gray-400 hover:text-white"
+          >
+            <i class="ph-bold ph-x text-3xl"></i>
+          </button>
+        </div>
+        <div class="p-8 overflow-y-auto modal-content-wrapper">
+          <div class="modal-content">
+            <h2>1. Data We Collect</h2>
+            <p>
+              We collect information you provide directly to us. This includes:
+            </p>
+            <ul>
+              <li>
+                <strong>Customer Registration:</strong> Name, Email, Password.
+              </li>
+              <li>
+                <strong>Corporate/Applicant Registration:</strong> All fields as
+                shown on the form, including Email, Mobile, Address, ID Proof,
+                and Bank Account Details. This data is necessary for identity
+                verification and payroll processing.
+              </li>
+              <li>
+                <strong>Usage Data:</strong> Information about how you interact
+                with our services, including bookings and AI chat logs (which
+                are anonymized for training).
+              </li>
+              <li>
+                <strong>Idea-Veda Submissions:</strong> Ideas submitted to the
+                Novelty Engine are processed by our AI. They are treated as
+                strictly confidential, encrypted, and are not used for any
+                purpose other than providing you with your analysis.
+              </li>
+            </ul>
+
+            <h3>2. How We Use Your Data</h3>
+            <p>Your data is used to:</p>
+            <ul>
+              <li>Provide, maintain, and improve our services.</li>
+              <li>
+                Process transactions via "The ChitraHarsha VPK Pay" or
+                Cryptocurrency.
+              </li>
+              <li>
+                Process job applications and manage employee payroll and virtual
+                IDs.
+              </li>
+              <li>Provide "Idea-Veda" analysis.</li>
+              <li>
+                Communicate with you, including sending security alerts (e.g.,
+                from dark web monitoring).
+              </li>
+              <li>
+                Comply with all legal obligations and Indian Government
+                regulations.
+              </li>
+            </ul>
+
+            <h3>3. How We Protect Your Data</h3>
+            <p>We implement a robust, multi-layered security strategy:</p>
+            <ul>
+              <li>
+                <strong>Encryption:</strong> All data is encrypted at rest and
+                in transit. Sensitive data (bank details, ID numbers, Idea-Veda
+                submissions) is further protected by blockchain integration.
+              </li>
+              <li>
+                <strong>Access Control:</strong> Strict access controls ensure
+                only authorized personnel (e.g., HR, Finance) can view relevant
+                data.
+              </li>
+              <li>
+                <strong>Proactive Monitoring:</strong> We use AI models for
+                malware detection, phishing prevention, and dark web monitoring
+                to protect your account.
+              </li>
+              <li>
+                <strong>Compliance:</strong> Our practices are fully compliant
+                with the Indian IT Act and data protection policies.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Terms & Conditions Modal -->
+    <div
+      id="terms-modal"
+      class="hidden fixed inset-0 z-50 items-center justify-center p-4 modal-backdrop"
+    >
+      <div
+        class="bg-gray-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] border border-gray-700 glowing-effect flex flex-col"
+      >
+        <div
+          class="flex justify-between items-center p-6 border-b border-gray-700"
+        >
+          <h3 class="text-2xl font-bold text-white">Terms & Conditions</h3>
+          <button id="close-terms-modal" class="text-gray-400 hover:text-white">
+            <i class="ph-bold ph-x text-3xl"></i>
+          </button>
+        </div>
+        <div class="p-8 overflow-y-auto modal-content-wrapper">
+          <div class="modal-content">
+            <p>
+              Welcome to The ChitraHarsha Eco-Vahana. By using our web app and
+              services, you agree to these terms.
+            </p>
+
+            <h3>1. Account Registration</h3>
+            <p>
+              You must provide accurate and complete information during
+              registration. For corporate accounts, this includes verifiable ID
+              and bank details. You are responsible for maintaining the
+              confidentiality of your password and Passkey.
+            </p>
+
+            <h3>2. Use of "Idea-Veda" Novelty Engine</h3>
+            <p>
+              The "Idea-Veda" service is a premium, paid feature. The analysis
+              provided by the AI is for informational purposes only and does not
+              constitute legal or patent advice. The ChitraHarshaVPK Ventures
+              makes no warranties about the accuracy of the novelty analysis or
+              the future success of an idea. All submissions are confidential.
+            </p>
+
+            <h3>3. Use of AI Services</h3>
+            <p>
+              Our AI assistant ("Vahana-Mitra"), AI diagnostics, and 3D modeling
+              are provided for convenience. While highly accurate, they should
+              not be considered a substitute for professional mechanical advice.
+              We are not liable for any decisions made based solely on the AI's
+              recommendation.
+            </p>
+
+            <h3>4. Security and Data</h3>
+            <p>
+              While we implement world-class security, including dark web
+              monitoring and blockchain encryption, no system is impenetrable.
+              You agree to notify us immediately of any unauthorized use of your
+              account. We comply with all Google Chrome and platform security
+              standards.
+            </p>
+
+            <h3>5. Governing Law</h3>
+            <p>
+              These terms are governed by the laws of India. Any disputes shall
+              be subject to the exclusive jurisdiction of the courts in [Your
+              City, State], India.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 7. Idea-Veda Modal -->
+    <div
+      id="idea-modal"
+      class="hidden fixed inset-0 z-50 items-center justify-center p-4 modal-backdrop"
+    >
+      <div
+        class="bg-gray-800 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] border border-gray-700 glowing-effect flex flex-col"
+      >
+        <div
+          class="flex justify-between items-center p-6 border-b border-gray-700"
+        >
+          <h3 class="text-2xl font-bold text-white flex items-center">
+            <i class="ph-fill ph-brain mr-2 text-blue-300"></i>Idea-Veda:
+            Novelty Engine
+          </h3>
+          <button id="close-idea-modal" class="text-gray-400 hover:text-white">
+            <i class="ph-bold ph-x text-3xl"></i>
+          </button>
+        </div>
+        <div class="p-8 overflow-y-auto modal-content-wrapper">
+          <p class="text-gray-300 mb-6">
+            This premium feature is for paid users. Enter your idea, concept, or
+            invention below. Our AI will scan its "10 Trillion SQL Database" of
+            global patents, research (like Google Scholar), and concepts to
+            analyze its novelty and potential.
+          </p>
+          <form id="idea-form">
+            <label
+              for="idea-input"
+              class="block text-sm font-medium text-gray-300 mb-2"
+              >Enter your innovative idea (Confidential & Encrypted)</label
+            >
+            <textarea
+              id="idea-input"
+              rows="6"
+              class="w-full bg-gray-700 border border-gray-600 text-white rounded-lg p-3 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="Describe your idea... e.g., 'A system for recycling car wash water using algae bioreactors'"
+            ></textarea>
+
+            <button
+              type="submit"
+              class="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white text-lg font-semibold px-10 py-3 rounded-lg shadow-lg glowing-effect transition-transform duration-200 transform hover:scale-105"
+            >
+              Analyze Novelty
+            </button>
+          </form>
+
+          <div class="mt-8 border-t border-gray-700 pt-6">
+            <h4 class="text-2xl font-bold text-white mb-4">Analysis Results</h4>
+            <div
+              id="idea-results"
+              class="prose prose-invert max-w-none text-gray-300"
+            >
+              <p class="text-gray-400">
+                Your analysis will appear here. Results are confidential and
+                protected.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 8. Blog Post Modal -->
+    <div
+      id="blog-modal"
+      class="hidden fixed inset-0 z-50 items-center justify-center p-4 modal-backdrop"
+    >
+      <div
+        class="bg-gray-800 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] border border-gray-700 glowing-effect flex flex-col"
+      >
+        <div
+          class="flex justify-between items-center p-6 border-b border-gray-700"
+        >
+          <h3 class="text-2xl font-bold text-white">From Our Blog</h3>
+          <button id="close-blog-modal" class="text-gray-400 hover:text-white">
+            <i class="ph-bold ph-x text-3xl"></i>
+          </button>
+        </div>
+        <div class="p-8 overflow-y-auto modal-content-wrapper">
+          <div class="blog-content">
+            <h2 class="text-3xl font-extrabold text-white mb-4">
+              The AI Revolution in Vehicle Maintenance: Beyond the Car Wash
+              (1500 Word SEO Analysis)
+            </h2>
+            <img
+              src="https://placehold.co/1200x600/0f172a/3b82f6?text=AI+Vehicle+Diagnostics+Banner"
+              alt="AI scanning a car"
+              class="w-full h-auto rounded-lg shadow-lg mb-6"
+            />
+
+            <p>
+              In today's dynamic automotive landscape, artificial intelligence
+              is no longer a futuristic concept; it's a present-day reality
+              transforming everything from vehicle diagnostics to customer
+              service. At The ChitraHarsha Eco-Vahana, we are at the forefront
+              of this change, integrating
+              <strong>latest AI/ML models</strong> and
+              <strong>Natural Language Processing (NLP)</strong> into the very
+              fabric of our "Made in India" platform. This isn't just about
+              eco-friendly car washes; it's about creating a holistic,
+              predictive, and powerful ecosystem for vehicle care.
+            </p>
+
+            <p>
+              This 1500-word analysis, crafted for top
+              <strong>SEO ranking</strong>, explores the innovative strategies
+              and novel features that define the next generation of automotive
+              maintenance. We'll dive into the technology, the commercial use
+              cases, and how our auto-updating modules are making vehicles
+              smarter and safer.
+            </p>
+
+            <img
+              src="https://placehold.co/600x400/0f172a/3b82f6?text=Data-Mosaicing+Tech"
+              alt="Abstract data compression"
+              class="w-full md:w-1/2 float-right ml-6 mb-4 rounded-lg shadow-lg"
+            />
+
+            <h3>The Core Technology: AI, NLP, and Lightning-Fast Data</h3>
+            <p>
+              The backbone of any modern tech platform is its data handling. We
+              employ an innovative strategy we call
+              <strong>"AI Data Compression"</strong>. This involves using
+              machine learning models to convert massive data logs—from vehicle
+              diagnostics to user registrations—into small, lightweight
+              "data-mosaics." This process maintains 100% of the original data's
+              integrity but reduces storage size by up to 80%. The result? A
+              lightning-fast, powerful, and light platform that loads instantly
+              on any device, supported by a robust
+              <strong>10 Trillion SQL Database</strong> infrastructure for rapid
+              querying.
+            </p>
+
+            <p>
+              This efficiency extends to our user-facing AI. Our "Vahana-Mitra"
+              chatbot, powered by advanced NLP, doesn't just answer canned
+              questions. It taps into our Google-like cloud database to provide
+              real-time, accurate information about our green resource
+              management and service availability. This commitment to
+              world-class, dynamic features ensures our platform is always ready
+              for commercial use on a global scale.
+            </p>
+
+            <h3>Beyond Keywords: Our Auto-Updating SEO Marketing Strategy</h3>
+            <p>
+              A "dynamic ready" app requires a dynamic marketing strategy. Our
+              platform's SEO isn't static; it's a living system. Our AI models,
+              trained on the latest data, constantly monitor global search
+              trends related to "eco-friendly car care," "AI vehicle
+              diagnostics," and "automotive green tech."
+            </p>
+
+            <p>
+              This data is automatically fed into our content management system.
+              Our blog section, for instance, isn't just a collection of
+              articles. It's an auto-updating content hub. Our system identifies
+              high-potential keywords (like
+              <strong>"blockchain vehicle data"</strong> or
+              <strong>"AI predictive maintenance"</strong>) and commissions our
+              AI to generate new, 1500-word, SEO-ranked blogs like this one,
+              complete with realistic images and optimized metadata. This
+              ensures The ChitraHarsha Eco-Vahana dominates search rankings and
+              captures organic traffic 24/7.
+            </p>
+
+            <h3>The "Idea-Veda" Engine: Fostering Patentable Innovation</h3>
+            <p>
+              Perhaps the most powerful and novel feature of our platform is the
+              <strong>"Idea-Veda" Novelty Engine</strong>. We understand that
+              innovation is key to global transformation. This paid feature,
+              built for entrepreneurs and engineers, provides access to an
+              innovative AI that scans our "10 Trillion SQL Database" of
+              patents, copyrights, and Google Scholar-like research data.
+            </p>
+
+            <p>
+              A user can input their idea, and our AI, with its unique and
+              innovative strategies for analysis, will provide a detailed report
+              on the idea's novelty features and its potential to be patented.
+              This protected, confidential service is a testament to our
+              commitment to not just using technology, but fostering the next
+              generation of "Made in India" innovators. It's this dedication to
+              providing world's most powerful features that makes our platform
+              truly patentable and copyright-protected.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
